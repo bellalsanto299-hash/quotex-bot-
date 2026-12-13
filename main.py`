@@ -1,0 +1,88 @@
+import requests
+import time
+import threading
+from flask import Flask
+
+TOKEN = "9152844102:AAEGyCCl1h3mny6Mm_ozaEs9U2u_prSqbmw"
+CHAT_ID = "@ssp_trading_bd"
+
+app = Flask(__name__)
+@app.route('/')
+def home():
+    return "Bot is Running!"
+
+PAIRS = {
+    "EUR/USD": "EURUSD=X",
+    "GBP/USD": "GBPUSD=X",
+    "USD/JPY": "USDJPY=X",
+    "AUD/USD": "AUDUSD=X",
+    "USD/CAD": "USDCAD=X",
+    "EUR/JPY": "EURJPY=X",
+    "GBP/JPY": "GBPJPY=X",
+    "BTC/USD": "BTC-USD",
+    "ETH/USD": "ETH-USD",
+}
+
+def send(msg):
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+    try:
+        requests.post(url, data={"chat_id": CHAT_ID, "text": msg, "parse_mode": "HTML"})
+    except:
+        pass
+
+def get_rsi(symbol):
+    try:
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=5m"
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10).json()
+        closes = r["chart"]["result"][0]["indicators"]["quote"][0]["close"]
+        closes = [x for x in closes if x is not None]
+        if len(closes) < 15:
+            return None, None
+        gains = []
+        losses = []
+        for i in range(1, len(closes)):
+            diff = closes[i] - closes[i-1]
+            gains.append(max(diff, 0))
+            losses.append(max(-diff, 0))
+        avg_gain = sum(gains[-14:]) / 14
+        avg_loss = sum(losses[-14:]) / 14
+        if avg_loss == 0:
+            rsi = 100
+        else:
+            rs = avg_gain / avg_loss
+            rsi = 100 - (100 / (1 + rs))
+        return rsi, closes[-1]
+    except:
+        return None, None
+
+def bot_loop():
+    last_sent = ""
+    while True:
+        best = None
+        best_score = 0
+        for name, symbol in PAIRS.items():
+            rsi, price = get_rsi(symbol)
+            if rsi is None:
+                continue
+            if rsi < 32:
+                signal = "UP 🟢"
+                score = 32 - rsi
+            elif rsi > 68:
+                signal = "DOWN 🔴"
+                score = rsi - 68
+            else:
+                continue
+            if score > best_score:
+                best_score = score
+                best = (name, signal, rsi, price)
+        if best:
+            name, signal, rsi, price = best
+            key = f"{name}-{signal}"
+            if key != last_sent:
+                msg = f"🚨 <b>QUOTEX AUTO SIGNAL</b> 🚨\n\nPair: <b>{name}</b>\nDirection: <b>{signal}</b>\nPrice: {price}\nRSI: {rsi:.1f}\nTime: 5 Min\n\n⚠️ Risk ম্যানেজ করে ট্রেড নিবেন"
+                send(msg)
+                last_sent = key
+        time.sleep(300)
+
+threading.Thread(target=bot_loop, daemon=True).start()
+app.run(host="0.0.0.0", port=10000)
